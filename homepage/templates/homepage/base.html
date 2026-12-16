@@ -30,57 +30,50 @@
         body, button, input, optgroup, select, textarea, h1, h2, h3, h4, h5, h6, p, a, span {
             font-family: 'Poppins', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !important;
         }
-        /* Top Page Navigation Progress Bar & Loading Pill */
+        /* Top Page Navigation Progress Bar (YouTube / GitHub / NProgress style) */
         #page-loader-bar {
             position: fixed;
             top: 0;
             left: 0;
             width: 0%;
             height: 3px;
-            background: linear-gradient(90deg, #0d6efd 0%, #3b82f6 60%, #0dcaf0 100%);
-            box-shadow: 0 0 8px rgba(13, 110, 253, 0.55);
+            background: linear-gradient(90deg, #0d6efd 0%, #2563eb 55%, #38bdf8 100%);
+            background-size: 200% 100%;
             z-index: 99999;
             opacity: 0;
             pointer-events: none;
-            transition: width 0.25s ease-out, opacity 0.2s ease;
+            transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
         }
         #page-loader-bar.active {
             opacity: 1;
+            animation: page-loader-shimmer 1.2s linear infinite;
         }
-        #page-loader-pill {
-            position: fixed;
-            top: 72px;
-            right: 20px;
-            z-index: 99998;
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 6px 14px;
-            border-radius: 999px;
-            background: rgba(15, 23, 42, 0.88);
-            color: #ffffff;
-            font-size: 0.8rem;
-            font-weight: 500;
-            box-shadow: 0 6px 20px rgba(15, 23, 42, 0.22);
-            backdrop-filter: blur(6px);
-            opacity: 0;
-            transform: translateY(-6px);
-            pointer-events: none;
-            transition: opacity 0.2s ease, transform 0.2s ease;
-        }
-        #page-loader-pill.visible {
+        #page-loader-bar::after {
+            content: "";
+            position: absolute;
+            right: 0;
+            top: 0;
+            width: 100px;
+            height: 100%;
+            box-shadow: 0 0 10px #0d6efd, 0 0 5px #38bdf8;
             opacity: 1;
-            transform: translateY(0);
+            transform: rotate(3deg) translate(0px, -4px);
+        }
+        @keyframes page-loader-shimmer {
+            0% { background-position: 100% 0; }
+            100% { background-position: -100% 0; }
+        }
+        #page-content-wrapper {
+            transition: opacity 0.18s ease;
+        }
+        #page-content-wrapper.is-loading {
+            opacity: 0.72;
         }
     </style>
 </head>
 <body class="d-flex flex-column min-vh-100">
-    <!-- Page Navigation Loading Indicator -->
-    <div id="page-loader-bar" role="progressbar" aria-hidden="true"></div>
-    <div id="page-loader-pill" aria-live="polite" aria-hidden="true">
-        <span class="spinner-border spinner-border-sm text-info" role="status" aria-hidden="true"></span>
-        <span>Loading page...</span>
-    </div>
+    <!-- Top Navigation Progress Bar -->
+    <div id="page-loader-bar" role="progressbar" aria-label="Page loading" aria-hidden="true"></div>
     <!-- Navbar -->
     <header class="navbar navbar-expand-lg navbar-light bg-light border-bottom sticky-top py-2">
         <div class="container">
@@ -196,7 +189,7 @@
     {% endblock messages %}
 
     <!-- Page Content -->
-    <div class="flex-grow-1">
+    <div id="page-content-wrapper" class="flex-grow-1">
         {% block content %}{% endblock %}
     </div>
 
@@ -267,37 +260,40 @@
             window.refreshSkeletonImages = checkSkeletonImages;
         })();
 
-        // Page Navigation Loading Progress Bar & Pill
+        // Page Navigation Progress Bar (YouTube / GitHub / NProgress style)
         (function() {
             var bar = document.getElementById('page-loader-bar');
-            var pill = document.getElementById('page-loader-pill');
-            if (!bar || !pill) return;
+            var content = document.getElementById('page-content-wrapper');
+            if (!bar) return;
 
             var progressTimer = null;
-            var pillTimer = null;
+            var fadeTimer = null;
             var failsafeTimer = null;
             var progress = 0;
 
             function startLoader() {
                 clearInterval(progressTimer);
-                clearTimeout(pillTimer);
+                clearTimeout(fadeTimer);
                 clearTimeout(failsafeTimer);
 
-                progress = 18;
+                progress = 15;
                 bar.classList.add('active');
                 bar.style.width = progress + '%';
 
                 progressTimer = setInterval(function() {
-                    if (progress < 88) {
-                        progress += (90 - progress) * 0.12;
+                    if (progress < 93) {
+                        var step = progress < 50 ? 9 : (progress < 75 ? 4 : 1.5);
+                        progress = Math.min(93, progress + step);
                         bar.style.width = progress.toFixed(1) + '%';
                     }
-                }, 180);
+                }, 160);
 
-                // Show floating "Loading page..." pill if transition takes > 200ms
-                pillTimer = setTimeout(function() {
-                    pill.classList.add('visible');
-                }, 200);
+                // Subtle content fade if transition takes > 180ms (like GitHub Turbo)
+                if (content) {
+                    fadeTimer = setTimeout(function() {
+                        content.classList.add('is-loading');
+                    }, 180);
+                }
 
                 // Failsafe reset in case navigation is cancelled or triggers a file download
                 failsafeTimer = setTimeout(resetLoader, 12000);
@@ -305,11 +301,11 @@
 
             function resetLoader() {
                 clearInterval(progressTimer);
-                clearTimeout(pillTimer);
+                clearTimeout(fadeTimer);
                 clearTimeout(failsafeTimer);
                 bar.classList.remove('active');
                 bar.style.width = '0%';
-                pill.classList.remove('visible');
+                if (content) content.classList.remove('is-loading');
             }
 
             // Trigger on internal link clicks
