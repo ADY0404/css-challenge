@@ -1061,7 +1061,6 @@ class BrevoEmailBackendAndRenderConfigTests(TestCase):
         import sys
 
         env = os.environ.copy()
-        env['USE_SQLITE'] = 'False'
         env['SECRET_KEY'] = 'test-prod-secret-key'
         env['DATABASE_URL'] = (
             'postgresql://postgres.myref:p%40ss%23word@aws-0-eu-west-2.pooler.supabase.com:6543/CSS'

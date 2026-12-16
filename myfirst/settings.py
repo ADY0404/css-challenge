@@ -153,130 +153,48 @@ TEMPLATES = [
 WSGI_APPLICATION = 'myfirst.wsgi.application'
 
 
-# Database
+# Database (Supabase PostgreSQL only — Project: CSS)
 # ─────────────────────────────────────────────────────────────────────────────
-# Primary production database: Supabase PostgreSQL (DB name: CSS)
-# Also supports generic PostgreSQL, MariaDB/MySQL, and local SQLite fallback:
-# - Supabase / PostgreSQL:
-#     Set DATABASE_URL (or SUPABASE_DB_URL), e.g.:
-#       postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/CSS
-#     Or set SUPABASE_DB_HOST, SUPABASE_DB_NAME (default: CSS), SUPABASE_DB_USER,
-#     SUPABASE_DB_PASSWORD, SUPABASE_DB_PORT (default: 6543).
-# - MariaDB / MySQL: set DATABASE_URL (mysql://...) or MARIADB_* vars
-# - Local development fallback: SQLite (db.sqlite3) when USE_SQLITE=True or no DB URL is set
+# Set DATABASE_URL (or SUPABASE_DB_URL) to your Supabase PostgreSQL URI:
+#   postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres
+# Or set SUPABASE_DB_HOST, SUPABASE_DB_NAME (default: CSS), SUPABASE_DB_USER,
+# SUPABASE_DB_PASSWORD, and SUPABASE_DB_PORT (default: 6543).
+import urllib.parse as _urlparse
+
 DATABASE_URL = (config('DATABASE_URL', default='') or config('SUPABASE_DB_URL', default='')).strip()
-DB_ENGINE = config('DB_ENGINE', default='').lower()
-USE_SQLITE = config('USE_SQLITE', default=False, cast=bool)
 _SUPABASE_DB_HOST = (config('SUPABASE_DB_HOST', default='') or config('PGHOST', default='')).strip()
+_IS_COLLECTSTATIC = 'collectstatic' in sys.argv
 
-SQLITE_DB_PATH = config('SQLITE_DB_PATH', default=None)
-if SQLITE_DB_PATH:
-    _sqlite_file = Path(SQLITE_DB_PATH)
-    try:
-        _sqlite_file.parent.mkdir(parents=True, exist_ok=True)
-    except Exception:
-        pass
-else:
-    _sqlite_file = BASE_DIR / 'db.sqlite3'
-
-if (USE_SQLITE or DB_ENGINE == 'sqlite') and not (IS_DEPLOYED and (DATABASE_URL or _SUPABASE_DB_HOST)):
+if IS_RUNNING_TESTS:
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': _sqlite_file,
+            'NAME': ':memory:',
         }
     }
-elif DATABASE_URL.startswith(('mysql://', 'mariadb://')) or DB_ENGINE in ('mysql', 'mariadb'):
-    try:
-        import pymysql
-        pymysql.install_as_MySQLdb()
-    except ImportError:
-        pass
-    import urllib.parse as _urlparse
-    if DATABASE_URL:
-        _clean_url = DATABASE_URL
-        if _clean_url.startswith('mariadb://'):
-            _clean_url = 'mysql://' + _clean_url[len('mariadb://'):]
-        _url = _urlparse.urlparse(_clean_url)
-        _db_name = _urlparse.unquote(_url.path.lstrip('/'))
-        _db_user = _urlparse.unquote(_url.username or '')
-        _db_password = _urlparse.unquote(_url.password or '')
-        _db_host = _url.hostname or '127.0.0.1'
-        _db_port = _url.port or 3306
+elif DATABASE_URL.startswith(('postgres://', 'postgresql://')):
+    # Safely handle unescaped '@' characters inside database passwords
+    _scheme, _rest = DATABASE_URL.split('://', 1)
+    _authority, _sep, _tail = _rest.partition('/')
+    if _authority.count('@') > 1:
+        _userinfo, _hostpart = _authority.rsplit('@', 1)
+        _safe_url = f"{_scheme}://{_userinfo.replace('@', '%40')}@{_hostpart}{_sep}{_tail}"
     else:
-        _db_name = config('MARIADB_NAME', default=config('MYSQL_NAME', default='css_challenge'))
-        _db_user = config('MARIADB_USER', default=config('MYSQL_USER', default='root'))
-        _db_password = config('MARIADB_PASSWORD', default=config('MYSQL_PASSWORD', default=''))
-        _db_host = config('MARIADB_HOST', default=config('MYSQL_HOST', default='127.0.0.1'))
-        _db_port = config('MARIADB_PORT', default=config('MYSQL_PORT', default=3306, cast=int))
+        _safe_url = DATABASE_URL
+    _url = _urlparse.urlparse(_safe_url)
+    _db_name = _urlparse.unquote(_url.path.lstrip('/')) or config('SUPABASE_DB_NAME', default=config('PGDATABASE', default='CSS'))
+    _db_user = _urlparse.unquote(_url.username or '')
+    _db_password = _urlparse.unquote(_url.password or '')
+    _db_host = _url.hostname or ''
+    _db_port = _url.port or 5432
+    _query_params = dict(_urlparse.parse_qsl(_url.query))
 
-    _mariadb_options = {
-        'charset': 'utf8mb4',
-        'init_command': "SET sql_mode='STRICT_TRANS_TABLES'",
-    }
-    _use_ssl = config('MARIADB_SSL', default=False, cast=bool)
-    if DATABASE_URL and ('ssl' in _clean_url.lower() or 'skysql' in _db_host.lower() or 'mariadb.com' in _db_host.lower()):
-        _use_ssl = True
-    if _use_ssl:
-        _ssl_dict = {}
-        _ca_cert = config('MARIADB_SSL_CA', default='')
-        if _ca_cert:
-            _ssl_dict['ca'] = _ca_cert
-        _mariadb_options['ssl'] = _ssl_dict
-
-    DATABASES = {
-        'default': {
-            'ENGINE': 'django.db.backends.mysql',
-            'NAME': _db_name,
-            'USER': _db_user,
-            'PASSWORD': _db_password,
-            'HOST': _db_host,
-            'PORT': _db_port,
-            'OPTIONS': _mariadb_options,
-            'CONN_MAX_AGE': 60,
-        }
-    }
-elif (
-    DATABASE_URL.startswith(('postgres://', 'postgresql://'))
-    or DB_ENGINE in ('postgres', 'postgresql', 'supabase')
-    or bool(_SUPABASE_DB_HOST)
-):
-    # Parse postgres://user:pass@host:port/dbname (Supabase, Render, Fly.io, Neon)
-    import urllib.parse as _urlparse
-
-    if DATABASE_URL.startswith(('postgres://', 'postgresql://')):
-        _url = _urlparse.urlparse(DATABASE_URL)
-        _db_name = _urlparse.unquote(_url.path.lstrip('/')) or config('SUPABASE_DB_NAME', default=config('PGDATABASE', default='CSS'))
-        _db_user = _urlparse.unquote(_url.username or '')
-        _db_password = _urlparse.unquote(_url.password or '')
-        _db_host = _url.hostname or '127.0.0.1'
-        _db_port = _url.port or 5432
-        _query_params = dict(_urlparse.parse_qsl(_url.query))
-    else:
-        _db_name = config('SUPABASE_DB_NAME', default=config('PGDATABASE', default='CSS'))
-        _db_user = config('SUPABASE_DB_USER', default=config('PGUSER', default='postgres'))
-        _db_password = config('SUPABASE_DB_PASSWORD', default=config('PGPASSWORD', default=''))
-        _db_host = _SUPABASE_DB_HOST or '127.0.0.1'
-        _db_port = config('SUPABASE_DB_PORT', default=config('PGPORT', default=6543, cast=int), cast=int)
-        _query_params = {}
-
-    _db_sslmode = config('DB_SSLMODE', default=_query_params.get('sslmode'))
-    if _db_sslmode is None:
-        # Fly.io internal wireguard network (.internal) and localhost don't require external TLS
-        if _db_host.endswith('.internal') or _db_host in ('localhost', '127.0.0.1'):
-            _db_sslmode = 'disable'
-        else:
-            _db_sslmode = 'require'
-
-    _pg_options = {}
-    if _db_sslmode and _db_sslmode != 'disable':
-        _pg_options['sslmode'] = _db_sslmode
+    _db_sslmode = config('DB_SSLMODE', default=_query_params.get('sslmode')) or 'require'
+    _pg_options = {'sslmode': _db_sslmode} if _db_sslmode != 'disable' else {}
 
     # Supabase Transaction Pooler (port 6543) does not support persistent connections
     # or server-side cursors across transactions.
-    _is_supabase_txn_pooler = (_db_port == 6543) or (
-        'pooler.supabase.com' in _db_host.lower() and _db_port == 6543
-    )
+    _is_supabase_txn_pooler = _db_port == 6543
 
     DATABASES = {
         'default': {
@@ -292,33 +210,37 @@ elif (
             'DISABLE_SERVER_SIDE_CURSORS': _is_supabase_txn_pooler,
         }
     }
+elif _SUPABASE_DB_HOST:
+    _db_port = config('SUPABASE_DB_PORT', default=config('PGPORT', default=6543, cast=int), cast=int)
+    _db_sslmode = config('DB_SSLMODE', default='require')
+    _pg_options = {'sslmode': _db_sslmode} if _db_sslmode != 'disable' else {}
+    _is_supabase_txn_pooler = _db_port == 6543
+
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.postgresql',
+            'NAME': config('SUPABASE_DB_NAME', default=config('PGDATABASE', default='CSS')),
+            'USER': config('SUPABASE_DB_USER', default=config('PGUSER', default='postgres')),
+            'PASSWORD': config('SUPABASE_DB_PASSWORD', default=config('PGPASSWORD', default='')),
+            'HOST': _SUPABASE_DB_HOST,
+            'PORT': _db_port,
+            'OPTIONS': _pg_options,
+            'CONN_MAX_AGE': 0 if _is_supabase_txn_pooler else 60,
+            'CONN_HEALTH_CHECKS': not _is_supabase_txn_pooler,
+            'DISABLE_SERVER_SIDE_CURSORS': _is_supabase_txn_pooler,
+        }
+    }
+elif _IS_COLLECTSTATIC:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.dummy',
+        }
+    }
 else:
-    # Check for direct MariaDB / MySQL configuration via environment variables
-    _mariadb_name = config('MARIADB_NAME', default=config('MYSQL_NAME', default=''))
-    if _mariadb_name:
-        DATABASES = {
-            'default': {
-                'ENGINE': 'django.db.backends.mysql',
-                'NAME': _mariadb_name,
-                'USER': config('MARIADB_USER', default=config('MYSQL_USER', default='root')),
-                'PASSWORD': config('MARIADB_PASSWORD', default=config('MYSQL_PASSWORD', default='')),
-                'HOST': config('MARIADB_HOST', default=config('MYSQL_HOST', default='127.0.0.1')),
-                'PORT': config('MARIADB_PORT', default=config('MYSQL_PORT', default=3306, cast=int)),
-                'OPTIONS': {
-                    'charset': 'utf8mb4',
-                    'init_command': "SET sql_mode='STRICT_TRANS_TABLES'",
-                },
-                'CONN_MAX_AGE': 60,
-            }
-        }
-    else:
-        # Local development fallback — SQLite, no extra setup needed
-        DATABASES = {
-            'default': {
-                'ENGINE': 'django.db.backends.sqlite3',
-                'NAME': _sqlite_file,
-            }
-        }
+    raise ImproperlyConfigured(
+        "Supabase PostgreSQL configuration is required. Set DATABASE_URL "
+        "(postgresql://...) or SUPABASE_DB_HOST in your environment."
+    )
 
 
 # Password validation
