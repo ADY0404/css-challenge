@@ -30,9 +30,57 @@
         body, button, input, optgroup, select, textarea, h1, h2, h3, h4, h5, h6, p, a, span {
             font-family: 'Poppins', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !important;
         }
+        /* Top Page Navigation Progress Bar & Loading Pill */
+        #page-loader-bar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 0%;
+            height: 3px;
+            background: linear-gradient(90deg, #0d6efd 0%, #3b82f6 60%, #0dcaf0 100%);
+            box-shadow: 0 0 8px rgba(13, 110, 253, 0.55);
+            z-index: 99999;
+            opacity: 0;
+            pointer-events: none;
+            transition: width 0.25s ease-out, opacity 0.2s ease;
+        }
+        #page-loader-bar.active {
+            opacity: 1;
+        }
+        #page-loader-pill {
+            position: fixed;
+            top: 72px;
+            right: 20px;
+            z-index: 99998;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 14px;
+            border-radius: 999px;
+            background: rgba(15, 23, 42, 0.88);
+            color: #ffffff;
+            font-size: 0.8rem;
+            font-weight: 500;
+            box-shadow: 0 6px 20px rgba(15, 23, 42, 0.22);
+            backdrop-filter: blur(6px);
+            opacity: 0;
+            transform: translateY(-6px);
+            pointer-events: none;
+            transition: opacity 0.2s ease, transform 0.2s ease;
+        }
+        #page-loader-pill.visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
     </style>
 </head>
 <body class="d-flex flex-column min-vh-100">
+    <!-- Page Navigation Loading Indicator -->
+    <div id="page-loader-bar" role="progressbar" aria-hidden="true"></div>
+    <div id="page-loader-pill" aria-live="polite" aria-hidden="true">
+        <span class="spinner-border spinner-border-sm text-info" role="status" aria-hidden="true"></span>
+        <span>Loading page...</span>
+    </div>
     <!-- Navbar -->
     <header class="navbar navbar-expand-lg navbar-light bg-light border-bottom sticky-top py-2">
         <div class="container">
@@ -217,6 +265,109 @@
                 });
             }, 1800);
             window.refreshSkeletonImages = checkSkeletonImages;
+        })();
+
+        // Page Navigation Loading Progress Bar & Pill
+        (function() {
+            var bar = document.getElementById('page-loader-bar');
+            var pill = document.getElementById('page-loader-pill');
+            if (!bar || !pill) return;
+
+            var progressTimer = null;
+            var pillTimer = null;
+            var failsafeTimer = null;
+            var progress = 0;
+
+            function startLoader() {
+                clearInterval(progressTimer);
+                clearTimeout(pillTimer);
+                clearTimeout(failsafeTimer);
+
+                progress = 18;
+                bar.classList.add('active');
+                bar.style.width = progress + '%';
+
+                progressTimer = setInterval(function() {
+                    if (progress < 88) {
+                        progress += (90 - progress) * 0.12;
+                        bar.style.width = progress.toFixed(1) + '%';
+                    }
+                }, 180);
+
+                // Show floating "Loading page..." pill if transition takes > 200ms
+                pillTimer = setTimeout(function() {
+                    pill.classList.add('visible');
+                }, 200);
+
+                // Failsafe reset in case navigation is cancelled or triggers a file download
+                failsafeTimer = setTimeout(resetLoader, 12000);
+            }
+
+            function resetLoader() {
+                clearInterval(progressTimer);
+                clearTimeout(pillTimer);
+                clearTimeout(failsafeTimer);
+                bar.classList.remove('active');
+                bar.style.width = '0%';
+                pill.classList.remove('visible');
+            }
+
+            // Trigger on internal link clicks
+            document.addEventListener('click', function(e) {
+                if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+                    return;
+                }
+                var link = e.target.closest('a[href]');
+                if (!link) return;
+
+                var href = link.getAttribute('href');
+                if (
+                    !href ||
+                    href.startsWith('#') ||
+                    href.startsWith('javascript:') ||
+                    href.startsWith('mailto:') ||
+                    href.startsWith('tel:') ||
+                    link.hasAttribute('download') ||
+                    link.getAttribute('target') === '_blank' ||
+                    link.hasAttribute('data-bs-toggle') ||
+                    link.hasAttribute('data-no-loader')
+                ) {
+                    return;
+                }
+
+                try {
+                    var targetUrl = new URL(link.href, window.location.href);
+                    if (targetUrl.origin !== window.location.origin) return;
+                    if (
+                        targetUrl.pathname === window.location.pathname &&
+                        targetUrl.search === window.location.search &&
+                        targetUrl.hash
+                    ) {
+                        return;
+                    }
+                } catch (_) {
+                    return;
+                }
+
+                startLoader();
+            });
+
+            // Trigger on normal form submissions
+            document.addEventListener('submit', function(e) {
+                if (e.defaultPrevented) return;
+                var form = e.target;
+                if (
+                    !form ||
+                    form.getAttribute('target') === '_blank' ||
+                    form.hasAttribute('data-no-loader')
+                ) {
+                    return;
+                }
+                startLoader();
+            });
+
+            // Clean up when returning via browser Back/Forward cache
+            window.addEventListener('pageshow', resetLoader);
         })();
     </script>
 </body>
