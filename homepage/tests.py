@@ -1054,6 +1054,39 @@ class BrevoEmailBackendAndRenderConfigTests(TestCase):
         self.assertEqual(lines[1], '6LcL8vEtAAAAAPokv9wwTZTqkgeQ-4_wj0vbqGeL')
         self.assertEqual(lines[2], 'homepage.email_backends.BrevoAPIEmailBackend')
 
+    def test_supabase_database_url_and_pooler_settings(self):
+        import json
+        import os
+        import subprocess
+        import sys
+
+        env = os.environ.copy()
+        env['USE_SQLITE'] = 'False'
+        env['SECRET_KEY'] = 'test-prod-secret-key'
+        env['DATABASE_URL'] = (
+            'postgresql://postgres.myref:p%40ss%23word@aws-0-eu-west-2.pooler.supabase.com:6543/CSS'
+        )
+
+        code = "import json, myfirst.settings as s; print(json.dumps(s.DATABASES['default']))"
+        proc = subprocess.run(
+            [sys.executable, '-c', code],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        db = json.loads(proc.stdout.strip())
+        self.assertEqual(db['ENGINE'], 'django.db.backends.postgresql')
+        self.assertEqual(db['NAME'], 'CSS')
+        self.assertEqual(db['USER'], 'postgres.myref')
+        self.assertEqual(db['PASSWORD'], 'p@ss#word')
+        self.assertEqual(db['HOST'], 'aws-0-eu-west-2.pooler.supabase.com')
+        self.assertEqual(db['PORT'], 6543)
+        self.assertEqual(db['OPTIONS'], {'sslmode': 'require'})
+        self.assertEqual(db['CONN_MAX_AGE'], 0)
+        self.assertTrue(db['DISABLE_SERVER_SIDE_CURSORS'])
+
+
 
 
 

@@ -56,6 +56,8 @@ FLY_APP_NAME = config('FLY_APP_NAME', default=None)
 if FLY_APP_NAME:
     ALLOWED_HOSTS.append(f"{FLY_APP_NAME}.fly.dev")
 
+IS_DEPLOYED = bool(config('RENDER', default='') or RENDER_EXTERNAL_HOSTNAME or FLY_APP_NAME)
+
 custom_allowed_hosts = config('ALLOWED_HOSTS', default='')
 if custom_allowed_hosts:
     for host in custom_allowed_hosts.split(','):
@@ -153,14 +155,19 @@ WSGI_APPLICATION = 'myfirst.wsgi.application'
 
 # Database
 # ─────────────────────────────────────────────────────────────────────────────
-# Supports MariaDB, MySQL, PostgreSQL, and SQLite:
-# - MariaDB / MySQL: set DATABASE_URL (e.g. mysql://user:pass@host:3306/dbname)
-#   or MARIADB_NAME, MARIADB_USER, MARIADB_PASSWORD, MARIADB_HOST, MARIADB_PORT
-# - PostgreSQL: set DATABASE_URL (e.g. postgres://user:pass@host:5432/dbname)
-# - Default fallback: SQLite (db.sqlite3) for local development
-DATABASE_URL = config('DATABASE_URL', default='')
+# Primary production database: Supabase PostgreSQL (DB name: CSS)
+# Also supports generic PostgreSQL, MariaDB/MySQL, and local SQLite fallback:
+# - Supabase / PostgreSQL:
+#     Set DATABASE_URL (or SUPABASE_DB_URL), e.g.:
+#       postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/CSS
+#     Or set SUPABASE_DB_HOST, SUPABASE_DB_NAME (default: CSS), SUPABASE_DB_USER,
+#     SUPABASE_DB_PASSWORD, SUPABASE_DB_PORT (default: 6543).
+# - MariaDB / MySQL: set DATABASE_URL (mysql://...) or MARIADB_* vars
+# - Local development fallback: SQLite (db.sqlite3) when USE_SQLITE=True or no DB URL is set
+DATABASE_URL = (config('DATABASE_URL', default='') or config('SUPABASE_DB_URL', default='')).strip()
 DB_ENGINE = config('DB_ENGINE', default='').lower()
 USE_SQLITE = config('USE_SQLITE', default=False, cast=bool)
+_SUPABASE_DB_HOST = (config('SUPABASE_DB_HOST', default='') or config('PGHOST', default='')).strip()
 
 SQLITE_DB_PATH = config('SQLITE_DB_PATH', default=None)
 if SQLITE_DB_PATH:
@@ -172,7 +179,7 @@ if SQLITE_DB_PATH:
 else:
     _sqlite_file = BASE_DIR / 'db.sqlite3'
 
-if USE_SQLITE or DB_ENGINE == 'sqlite':
+if (USE_SQLITE or DB_ENGINE == 'sqlite') and not (IS_DEPLOYED and (DATABASE_URL or _SUPABASE_DB_HOST)):
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
@@ -229,14 +236,31 @@ elif DATABASE_URL.startswith(('mysql://', 'mariadb://')) or DB_ENGINE in ('mysql
             'CONN_MAX_AGE': 60,
         }
     }
-elif DATABASE_URL.startswith(('postgres://', 'postgresql://')):
-    # Parse postgres://user:pass@host:port/dbname (Supports Render, Fly.io, Supabase, Neon)
+elif (
+    DATABASE_URL.startswith(('postgres://', 'postgresql://'))
+    or DB_ENGINE in ('postgres', 'postgresql', 'supabase')
+    or bool(_SUPABASE_DB_HOST)
+):
+    # Parse postgres://user:pass@host:port/dbname (Supabase, Render, Fly.io, Neon)
     import urllib.parse as _urlparse
-    _url = _urlparse.urlparse(DATABASE_URL)
-    _db_host = _url.hostname or '127.0.0.1'
-    _db_port = _url.port or 5432
 
-    _db_sslmode = config('DB_SSLMODE', default=None)
+    if DATABASE_URL.startswith(('postgres://', 'postgresql://')):
+        _url = _urlparse.urlparse(DATABASE_URL)
+        _db_name = _urlparse.unquote(_url.path.lstrip('/')) or config('SUPABASE_DB_NAME', default=config('PGDATABASE', default='CSS'))
+        _db_user = _urlparse.unquote(_url.username or '')
+        _db_password = _urlparse.unquote(_url.password or '')
+        _db_host = _url.hostname or '127.0.0.1'
+        _db_port = _url.port or 5432
+        _query_params = dict(_urlparse.parse_qsl(_url.query))
+    else:
+        _db_name = config('SUPABASE_DB_NAME', default=config('PGDATABASE', default='CSS'))
+        _db_user = config('SUPABASE_DB_USER', default=config('PGUSER', default='postgres'))
+        _db_password = config('SUPABASE_DB_PASSWORD', default=config('PGPASSWORD', default=''))
+        _db_host = _SUPABASE_DB_HOST or '127.0.0.1'
+        _db_port = config('SUPABASE_DB_PORT', default=config('PGPORT', default=6543, cast=int), cast=int)
+        _query_params = {}
+
+    _db_sslmode = config('DB_SSLMODE', default=_query_params.get('sslmode'))
     if _db_sslmode is None:
         # Fly.io internal wireguard network (.internal) and localhost don't require external TLS
         if _db_host.endswith('.internal') or _db_host in ('localhost', '127.0.0.1'):
@@ -248,16 +272,24 @@ elif DATABASE_URL.startswith(('postgres://', 'postgresql://')):
     if _db_sslmode and _db_sslmode != 'disable':
         _pg_options['sslmode'] = _db_sslmode
 
+    # Supabase Transaction Pooler (port 6543) does not support persistent connections
+    # or server-side cursors across transactions.
+    _is_supabase_txn_pooler = (_db_port == 6543) or (
+        'pooler.supabase.com' in _db_host.lower() and _db_port == 6543
+    )
+
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.postgresql',
-            'NAME': _url.path.lstrip('/'),
-            'USER': _url.username,
-            'PASSWORD': _url.password,
+            'NAME': _db_name,
+            'USER': _db_user,
+            'PASSWORD': _db_password,
             'HOST': _db_host,
             'PORT': _db_port,
             'OPTIONS': _pg_options,
-            'CONN_MAX_AGE': 60,
+            'CONN_MAX_AGE': 0 if _is_supabase_txn_pooler else 60,
+            'CONN_HEALTH_CHECKS': not _is_supabase_txn_pooler,
+            'DISABLE_SERVER_SIDE_CURSORS': _is_supabase_txn_pooler,
         }
     }
 else:
@@ -407,7 +439,6 @@ GOOGLE_LOCALHOST_RECAPTCHA_SITE_KEY = '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI'
 GOOGLE_LOCALHOST_RECAPTCHA_SECRET_KEY = '6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe'
 
 RECAPTCHA_ENABLED = config('RECAPTCHA_ENABLED', default=True, cast=bool)
-IS_DEPLOYED = bool(config('RENDER', default='') or RENDER_EXTERNAL_HOSTNAME or FLY_APP_NAME)
 
 _configured_site = config('RECAPTCHA_SITE_KEY', default='').strip()
 _configured_secret = config('RECAPTCHA_SECRET_KEY', default='').strip()
