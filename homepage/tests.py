@@ -977,6 +977,85 @@ class ManagedContentPagesTests(TestCase):
         self.assertIn(reverse('privacy'), comm_footer)
 
 
+class BrevoEmailBackendAndRenderConfigTests(TestCase):
+    """Verify Brevo HTTP API backend payload/sending and Render production settings."""
+
+    def test_brevo_api_backend_builds_and_sends_multipart_email(self):
+        import json
+        from unittest.mock import patch, MagicMock
+        from django.core.mail import EmailMultiAlternatives
+        from homepage.email_backends import BrevoAPIEmailBackend
+
+        captured = {}
+
+        class DummyResp:
+            status = 201
+            def read(self):
+                return b'{"messageId":"<test@brevo>"}'
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            captured['url'] = req.full_url
+            captured['headers'] = dict(req.header_items())
+            captured['payload'] = json.loads(req.data.decode('utf-8'))
+            return DummyResp()
+
+        msg = EmailMultiAlternatives(
+            subject="Verify your email",
+            body="Plain text body",
+            from_email="CSS Society <sender@example.com>",
+            to=["student@example.com"],
+        )
+        msg.attach_alternative("<p>HTML body</p>", "text/html")
+
+        backend = BrevoAPIEmailBackend(api_key="xkeysib-test-key-123")
+        with patch("homepage.email_backends.urllib.request.urlopen", side_effect=fake_urlopen):
+            sent = backend.send_messages([msg])
+
+        self.assertEqual(sent, 1)
+        self.assertEqual(captured['url'], "https://api.brevo.com/v3/smtp/email")
+        self.assertEqual(captured['headers'].get('Api-key'), "xkeysib-test-key-123")
+        self.assertEqual(captured['payload']['sender'], {"email": "sender@example.com", "name": "CSS Society"})
+        self.assertEqual(captured['payload']['to'], [{"email": "student@example.com"}])
+        self.assertEqual(captured['payload']['textContent'], "Plain text body")
+        self.assertEqual(captured['payload']['htmlContent'], "<p>HTML body</p>")
+
+    def test_render_env_uses_production_recaptcha_even_if_debug_true(self):
+        import os
+        import subprocess
+        import sys
+
+        env = os.environ.copy()
+        env['RENDER'] = 'true'
+        env['DJANGO_DEBUG'] = 'True'
+        env['SECRET_KEY'] = 'test-prod-secret-key'
+        env['RECAPTCHA_SITE_KEY'] = '6LcL8vEtAAAAANdZzCx7UnSs8_IDdc1fXr9KWmh2'
+        env['RECAPTCHA_SECRET_KEY'] = '6LcL8vEtAAAAAPokv9wwTZTqkgeQ-4_wj0vbqGeL'
+        env['BREVO_API_KEY'] = 'xkeysib-test-rest-api-key'
+
+        code = (
+            "import myfirst.settings as s; "
+            "print(s.RECAPTCHA_SITE_KEY); "
+            "print(s.RECAPTCHA_SECRET_KEY); "
+            "print(s.EMAIL_BACKEND)"
+        )
+        proc = subprocess.run(
+            [sys.executable, '-c', code],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        lines = [line.strip() for line in proc.stdout.strip().splitlines()]
+        self.assertEqual(lines[0], '6LcL8vEtAAAAANdZzCx7UnSs8_IDdc1fXr9KWmh2')
+        self.assertEqual(lines[1], '6LcL8vEtAAAAAPokv9wwTZTqkgeQ-4_wj0vbqGeL')
+        self.assertEqual(lines[2], 'homepage.email_backends.BrevoAPIEmailBackend')
+
+
+
 
 
 

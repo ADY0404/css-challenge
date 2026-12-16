@@ -15,10 +15,16 @@ services:
         fromDatabase:
           name: css-society-db
           property: connectionString
-      - key: EMAIL_PORT
-        value: "587"
       - key: EMAIL_TIMEOUT
         value: "10"
+      - key: RECAPTCHA_SITE_KEY
+        sync: false
+      - key: RECAPTCHA_SECRET_KEY
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
 databases:
   - name: css-society-db
     databaseName: css_society

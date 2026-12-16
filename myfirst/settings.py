@@ -348,22 +348,35 @@ LOGIN_REDIRECT_URL = ''
 LOGIN_URL = 'login'
 
 # ─── Email Configuration ────────────────────────────────────────────────────
-# Brevo (formerly Sendinblue) SMTP relay is used for transactional emails.
-# Set BREVO_API_KEY and BREVO_SMTP_LOGIN in your .env to enable real sending.
-# Without the key the app falls back to console output (safe for local dev).
-# Brevo supports port 587 (TLS) and port 2525 (TLS alternative if host blocks 587).
-BREVO_API_KEY = config('BREVO_API_KEY', default='')
-BREVO_SMTP_LOGIN = config('BREVO_SMTP_LOGIN', default='')
+# Brevo (formerly Sendinblue) transactional email configuration.
+# Supports two modes:
+#   1. Brevo HTTP v3 API (RECOMMENDED for Render Free Tier — uses HTTPS port 443,
+#      never blocked by Render's outbound SMTP firewall):
+#      Set BREVO_API_KEY to your Brevo v3 API key (starts with "xkeysib-...")
+#      or set BREVO_REST_API_KEY, plus DEFAULT_FROM_EMAIL to a verified Brevo sender.
+#   2. Brevo SMTP relay (requires outbound SMTP port 587/2525, paid Render plan or local):
+#      Set BREVO_SMTP_LOGIN and BREVO_API_KEY (SMTP key starting with "xsmtpsib-...").
+# Without credentials, falls back to console output in local dev.
+BREVO_REST_API_KEY = config('BREVO_REST_API_KEY', default='').strip()
+BREVO_API_KEY = config('BREVO_API_KEY', default='').strip()
+BREVO_SMTP_LOGIN = config('BREVO_SMTP_LOGIN', default='').strip()
 EMAIL_PORT = config('EMAIL_PORT', default=587, cast=int)
 EMAIL_USE_TLS = config('EMAIL_USE_TLS', default=(EMAIL_PORT != 465), cast=bool)
 EMAIL_USE_SSL = config('EMAIL_USE_SSL', default=(EMAIL_PORT == 465), cast=bool)
 EMAIL_TIMEOUT = config('EMAIL_TIMEOUT', default=10, cast=int)
 
-if BREVO_API_KEY and BREVO_SMTP_LOGIN:
+_use_brevo_http_api = bool(BREVO_REST_API_KEY) or BREVO_API_KEY.startswith('xkeysib-')
+
+if _use_brevo_http_api:
+    BREVO_REST_API_KEY = BREVO_REST_API_KEY or BREVO_API_KEY
+    EMAIL_BACKEND = 'homepage.email_backends.BrevoAPIEmailBackend'
+    DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='CSS Society <noreply@localhost>')
+    SERVER_EMAIL = DEFAULT_FROM_EMAIL
+elif BREVO_API_KEY and BREVO_SMTP_LOGIN:
     EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
     EMAIL_HOST = config('EMAIL_HOST', default='smtp-relay.brevo.com')
-    EMAIL_HOST_USER = BREVO_SMTP_LOGIN    # Your Brevo account email address
-    EMAIL_HOST_PASSWORD = BREVO_API_KEY   # Your Brevo SMTP key (from Brevo → SMTP & API)
+    EMAIL_HOST_USER = BREVO_SMTP_LOGIN    # Your Brevo SMTP login
+    EMAIL_HOST_PASSWORD = BREVO_API_KEY   # Your Brevo SMTP key (xsmtpsib-...)
     DEFAULT_FROM_EMAIL = config(
         'DEFAULT_FROM_EMAIL',
         default=f'CSS Society <{BREVO_SMTP_LOGIN}>'
@@ -394,22 +407,31 @@ GOOGLE_LOCALHOST_RECAPTCHA_SITE_KEY = '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI'
 GOOGLE_LOCALHOST_RECAPTCHA_SECRET_KEY = '6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe'
 
 RECAPTCHA_ENABLED = config('RECAPTCHA_ENABLED', default=True, cast=bool)
+IS_DEPLOYED = bool(config('RENDER', default='') or RENDER_EXTERNAL_HOSTNAME or FLY_APP_NAME)
 
-# Automatically use localhost test keys when running locally (dev server / DEBUG)
-# while using production keys when deployed to Fly.io
-if IS_RUNNING_DEV_SERVER or (DEBUG and not config('FORCE_PROD_RECAPTCHA', default=False, cast=bool)):
-    _configured_site = config('RECAPTCHA_SITE_KEY', default=GOOGLE_LOCALHOST_RECAPTCHA_SITE_KEY)
-    _configured_secret = config('RECAPTCHA_SECRET_KEY', default=GOOGLE_LOCALHOST_RECAPTCHA_SECRET_KEY)
-    # If the user has production domain keys in .env, automatically fallback to test keys on localhost
-    if _configured_site.startswith(('6LdZ', '6LcL')) or config('USE_LOCALHOST_RECAPTCHA', default=True, cast=bool):
+_configured_site = config('RECAPTCHA_SITE_KEY', default='').strip()
+_configured_secret = config('RECAPTCHA_SECRET_KEY', default='').strip()
+
+# Automatically use localhost test keys ONLY when running locally (never when deployed
+# on Render or Fly.io, even if DEBUG=True is accidentally set in the cloud environment).
+if (
+    not IS_DEPLOYED
+    and (IS_RUNNING_DEV_SERVER or DEBUG)
+    and not config('FORCE_PROD_RECAPTCHA', default=False, cast=bool)
+):
+    if (
+        not _configured_site
+        or _configured_site.startswith(('6LdZ', '6LcL'))
+        or config('USE_LOCALHOST_RECAPTCHA', default=True, cast=bool)
+    ):
         RECAPTCHA_SITE_KEY = GOOGLE_LOCALHOST_RECAPTCHA_SITE_KEY
         RECAPTCHA_SECRET_KEY = GOOGLE_LOCALHOST_RECAPTCHA_SECRET_KEY
     else:
         RECAPTCHA_SITE_KEY = _configured_site
-        RECAPTCHA_SECRET_KEY = _configured_secret
+        RECAPTCHA_SECRET_KEY = _configured_secret or GOOGLE_LOCALHOST_RECAPTCHA_SECRET_KEY
 else:
-    RECAPTCHA_SITE_KEY = config('RECAPTCHA_SITE_KEY', default=GOOGLE_LOCALHOST_RECAPTCHA_SITE_KEY)
-    RECAPTCHA_SECRET_KEY = config('RECAPTCHA_SECRET_KEY', default=GOOGLE_LOCALHOST_RECAPTCHA_SECRET_KEY)
+    RECAPTCHA_SITE_KEY = _configured_site or GOOGLE_LOCALHOST_RECAPTCHA_SITE_KEY
+    RECAPTCHA_SECRET_KEY = _configured_secret or GOOGLE_LOCALHOST_RECAPTCHA_SECRET_KEY
 
 # Terminal & Server Logging Configuration
 LOGGING = {

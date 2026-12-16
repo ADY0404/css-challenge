@@ -43,7 +43,19 @@ from django.utils.http import urlsafe_base64_encode
 from django.template import loader
 from django.core.mail import EmailMultiAlternatives
 from django.conf import settings
+import logging
 import threading
+
+logger = logging.getLogger(__name__)
+
+
+def _send_password_reset_async(email_message, to_email):
+    """Send password reset email in a background thread and log delivery outcomes."""
+    try:
+        email_message.send(fail_silently=False)
+        logger.info("Password reset email delivered successfully to '%s'.", to_email)
+    except Exception as exc:
+        logger.error("Failed to deliver password reset email to '%s': %s", to_email, exc)
 
 
 class UsernameOrEmailPasswordResetForm(PasswordResetForm):
@@ -162,8 +174,8 @@ class UsernameOrEmailPasswordResetForm(PasswordResetForm):
             email_message.send(fail_silently=False)
         else:
             threading.Thread(
-                target=email_message.send,
-                kwargs={'fail_silently': True},
+                target=_send_password_reset_async,
+                args=(email_message, to_email),
                 daemon=True
             ).start()
 
